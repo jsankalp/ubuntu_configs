@@ -1,0 +1,153 @@
+---
+- name: Configure daily Obsidian GitHub backup
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    vault_path: "{{ ansible_env.HOME }}/Obsidian"
+    ssh_key: "{{ ansible_env.HOME }}/.ssh/id_ed25519"
+    script_path: "{{ ansible_env.HOME }}/.local/bin/obsidian-git-backup"
+    systemd_dir: "{{ ansible_env.HOME }}/.config/systemd/user"
+
+  tasks:
+    - name: Check Obsidian repository
+      ansible.builtin.stat:
+        path: "{{ vault_path }}/.git"
+      register: repo
+
+    - name: Verify repository exists
+      ansible.builtin.assert:
+        that:
+          - repo.stat.exists
+        fail_msg: "Obsidian Git repository not found."
+
+    - name: Check SSH private key
+      ansible.builtin.stat:
+        path: "{{ ssh_key }}"
+      register: key
+
+    - name: Verify SSH key exists
+      ansible.builtin.assert:
+        that:
+          - key.stat.exists
+        fail_msg: "SSH private key not found at {{ ssh_key }}."
+
+    - name: Check Git branch
+      ansible.builtin.command:
+        argv:
+          - git
+          - -C
+          - "{{ vault_path }}"
+          - branch
+          - --show-current
+      register: branch
+      changed_when: false
+
+    - name: Verify branch
+      ansible.builtin.assert:
+        that:
+          - branch.stdout == "main"
+        fail_msg: "Expected main branch, found {{ branch.stdout }}."
+
+    - name: Check Git remote
+      ansible.builtin.command:
+        argv:
+          - git
+          - -C
+          - "{{ vault_path }}"
+          - remote
+          - get-url
+          - origin
+      register: remote
+      changed_when: false
+
+    - name: Verify SSH remote
+      ansible.builtin.assert:
+        that:
+          - remote.stdout == "git@github.com:jsankalp/Obsidian.git"
+        fail_msg: "Unexpected Git remote: {{ remote.stdout }}"
+
+    - name: Create backup script directory
+      ansible.builtin.file:
+        path: "{{ script_path | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install backup script
+      ansible.builtin.copy:
+        dest: "{{ script_path }}"
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+
+          VAULT_DIR="{{ vault_path }}"
+          LOCK_DIR="${HOME}/.local/state/obsidian-backup"
+          LOCK_FILE="${LOCK_DIR}/backup.lock"
+
+          mkdir -p "$LOCK_DIR"
+
+          exec 9>"$LOCK_FILE"
+          flock -n 9 || exit 0
+
+          echo "Starting Obsidian backup: $(date)"
+
+          git -C "$VAULT_DIR" add --all
+
+          if ! git -C "$VAULT_DIR" diff --cached --quiet; then
+              git -C "$VAULT_DIR" commit \
+                -m "Obsidian backup: $(date '+%Y-%m-%d %H:%M:%S')"
+          else
+              echo "No new changes to commit."
+          fi
+
+          git -C "$VAULT_DIR" push origin main
+
+          echo "Obsidian backup completed: $(date)"
+
+    - name: Create systemd user directory
+      ansible.builtin.file:
+        path: "{{ systemd_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install systemd service
+      ansible.builtin.copy:
+        dest: "{{ systemd_dir }}/obsidian-git-backup.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Backup Obsidian vault to GitHub
+
+          [Service]
+          Type=oneshot
+          Environment=GIT_TERMINAL_PROMPT=0
+          ExecStart=%h/.local/bin/obsidian-git-backup
+
+    - name: Install systemd timer
+      ansible.builtin.copy:
+        dest: "{{ systemd_dir }}/obsidian-git-backup.timer"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Daily Obsidian GitHub backup
+
+          [Timer]
+          OnCalendar=*-*-* 22:00:00
+          Persistent=true
+          Unit=obsidian-git-backup.service
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Reload systemd user manager
+      ansible.builtin.command:
+        cmd: systemctl --user daemon-reload
+      changed_when: false
+
+    - name: Enable and start daily backup timer
+      ansible.builtin.command:
+        cmd: systemctl --user enable --now obsidian-git-backup.timer
+      register: timer_result
+      changed_when: true

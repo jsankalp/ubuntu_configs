@@ -1,0 +1,25 @@
+
+
+---
+- name: Configure persistent Zsh history
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  tasks:
+    - name: Configure Zsh history
+      ansible.builtin.blockinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        create: true
+        backup: true
+        marker: "# {mark} ANSIBLE MANAGED ZSH HISTORY"
+        block: |
+          HISTFILE="$HOME/.zsh_history"
+          HISTSIZE=100000
+          SAVEHIST=100000
+
+          setopt APPEND_HISTORY
+          setopt INC_APPEND_HISTORY
+          setopt SHARE_HISTORY
+          setopt HIST_IGNORE_DUPS
+          setopt HIST_SAVE_NO_DUPS

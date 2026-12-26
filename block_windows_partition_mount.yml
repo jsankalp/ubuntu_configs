@@ -1,0 +1,28 @@
+
+
+---
+- name: Disable automatic mounting of Windows partition
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Configure udev rule to ignore Windows partition
+      ansible.builtin.blockinfile:
+        path: /etc/udev/rules.d/99-ignore-windows-partition.rules
+        create: true
+        owner: root
+        group: root
+        mode: '0644'
+        marker: "# {mark} ANSIBLE MANAGED WINDOWS PARTITION"
+        block: |
+          ENV{ID_FS_UUID}=="DCBCF866BCF83C98", ENV{UDISKS_IGNORE}="1"
+      notify: Reload udev rules
+
+  handlers:
+    - name: Reload udev rules
+      ansible.builtin.shell: |
+        udevadm control --reload-rules
+        udevadm trigger --subsystem-match=block
+      changed_when: true

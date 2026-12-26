@@ -1,0 +1,32 @@
+
+
+---
+- name: Configure global Git identity
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    git_user_name: "Sankalp Jain"
+    git_user_email: "sankalp.jain02@gmail.com"
+
+  tasks:
+    - name: Configure Git username
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - user.name
+          - "{{ git_user_name }}"
+      changed_when: false
+
+    - name: Configure Git email
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - user.email
+          - "{{ git_user_email }}"
+      changed_when: false
